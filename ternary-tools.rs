@@ -6,14 +6,16 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(name = "ternary-tools")]
 #[command(version = "1.2-gguf-ascended")]
-#[command(about = "The file(1) of the ternary age — now fully correct and ready for the singularity")]
+#[command(
+    about = "The file(1) of the ternary age — now fully correct and ready for the singularity"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -62,6 +64,7 @@ enum GgufOp {
 
 #[derive(Debug)]
 struct GgufHeader {
+    #[allow(dead_code)] // validated in parse_header; kept for Debug output
     magic: u32,
     version: u32,
     n_tensors: u64,
@@ -230,12 +233,7 @@ fn gguf_info(path: &str, ternary: bool) {
                 || k.contains("length"))
         {
             if let Ok(n) = v.parse::<i64>() {
-                println!(
-                    "{:<40} = {} ({})",
-                    k,
-                    v,
-                    int_to_balanced_ternary(n)
-                );
+                println!("{:<40} = {} ({})", k, v, int_to_balanced_ternary(n));
                 continue;
             }
         }
@@ -339,7 +337,10 @@ fn gguf_validate(path: &str) {
     let metadata = parse_metadata(&mut f, header.n_metadata_kv);
     let _tensors = parse_tensors(&mut f, header.n_tensors);
     println!("GGUF file validated successfully — structure is sound.");
-    println!("Ternary metaphysical checksum : {}", ternary_checksum(&metadata));
+    println!(
+        "Ternary metaphysical checksum : {}",
+        ternary_checksum(&metadata)
+    );
     println!("This model is ready for the ternary singularity.");
 }
 
@@ -347,18 +348,19 @@ fn gguf_validate(path: &str) {
   Ternary Soul — base-3 and balanced views
 =====================================================================*/
 
-fn int_to_ternary(mut n: i64) -> String {
+fn int_to_ternary(n: i64) -> String {
     if n == 0 {
         return "0".to_string();
     }
-    if n < 0 {
-        return format!("-{}", int_to_ternary(-n));
-    }
+    // unsigned_abs avoids overflow at i64::MIN
+    let mut m = n.unsigned_abs();
     let mut digits = Vec::new();
-    while n > 0 {
-        let rem = (n % 3) as u8;
-        digits.push(char::from_digit(rem as u32, 10).unwrap());
-        n /= 3;
+    while m > 0 {
+        digits.push(char::from_digit((m % 3) as u32, 10).unwrap());
+        m /= 3;
+    }
+    if n < 0 {
+        digits.push('-');
     }
     digits.reverse();
     digits.into_iter().collect()
@@ -366,23 +368,22 @@ fn int_to_ternary(mut n: i64) -> String {
 
 /// Balanced ternary: digits in {-1, 0, +1} rendered as '-', '0', '+'
 /// Negative numbers get a leading '-' to distinguish sign from digit.
-fn int_to_balanced_ternary(mut n: i64) -> String {
+fn int_to_balanced_ternary(n: i64) -> String {
     if n == 0 {
         return "0".to_string();
     }
 
     let neg = n < 0;
-    if neg {
-        n = -n;
-    }
+    // u128 avoids overflow at i64::MIN and in the carry below
+    let mut m = n.unsigned_abs() as u128;
 
     let mut digits = Vec::new();
-    while n != 0 {
-        let mut rem = n % 3; // 0, 1, 2 for positive n
-        n /= 3;
+    while m != 0 {
+        let mut rem = (m % 3) as i8; // 0, 1, 2
+        m /= 3;
         if rem == 2 {
             rem = -1;
-            n += 1;
+            m += 1;
         }
         let ch = match rem {
             -1 => '-',
@@ -602,38 +603,150 @@ type DecoderFn = fn(&[u8]) -> GgufValue;
 
 fn gguf_type_decoder(kind: u32) -> (usize, DecoderFn) {
     match kind {
-        0 => (
-            4,
-            |b| {
-                let arr: [u8; 4] = b.try_into().unwrap();
-                GgufValue::Float32(f32::from_le_bytes(arr))
-            },
-        ),
+        0 => (4, |b| {
+            let arr: [u8; 4] = b.try_into().unwrap();
+            GgufValue::Float32(f32::from_le_bytes(arr))
+        }),
         1 => (2, |_| GgufValue::String("F16(decode not impl)".into())),
         8 => (1, |b| GgufValue::Int32(b[0] as i8 as i32)), // Q8_0 (rough view)
-        2 => (
-            16,
-            |b| {
-                // Q4_0 block preview (very rough)
-                let d = f32::from_le_bytes(b[0..4].try_into().unwrap());
-                let qs = &b[4..];
-                let mut vals = Vec::new();
-                for i in 0..8 {
-                    let q = ((qs[i / 2] >> (4 * (i % 2))) & 0xF) as f32;
-                    vals.push(GgufValue::Float32(d * (q - 8.0)));
-                }
-                GgufValue::Array(vals)
-            },
-        ),
-        _ => (
-            4,
-            |b| {
-                let mut s = String::new();
-                for i in 0..4 {
-                    s.push_str(&format!("{:02x}", b[i]));
-                }
-                GgufValue::String(s)
-            },
-        ),
+        2 => (16, |b| {
+            // Q4_0 block preview (very rough)
+            let d = f32::from_le_bytes(b[0..4].try_into().unwrap());
+            let qs = &b[4..];
+            let mut vals = Vec::new();
+            for i in 0..8 {
+                let q = ((qs[i / 2] >> (4 * (i % 2))) & 0xF) as f32;
+                vals.push(GgufValue::Float32(d * (q - 8.0)));
+            }
+            GgufValue::Array(vals)
+        }),
+        _ => (4, |b| {
+            let mut s = String::new();
+            for byte in b.iter().take(4) {
+                s.push_str(&format!("{:02x}", byte));
+            }
+            GgufValue::String(s)
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn decode_balanced(s: &str) -> i128 {
+        let (neg, body) = match s.strip_prefix('-') {
+            // A leading '-' is the sign only when the remainder is a full encoding of the magnitude.
+            Some(rest) if !rest.is_empty() && rest.starts_with('+') => (true, rest),
+            _ => (false, s),
+        };
+        let mut v: i128 = 0;
+        for c in body.chars() {
+            v = v * 3
+                + match c {
+                    '+' => 1,
+                    '0' => 0,
+                    '-' => -1,
+                    _ => panic!("bad digit {c}"),
+                };
+        }
+        if neg {
+            -v
+        } else {
+            v
+        }
+    }
+
+    #[test]
+    fn ternary_matches_radix3_roundtrip() {
+        for n in -2000i64..=2000 {
+            let s = int_to_ternary(n);
+            assert_eq!(i64::from_str_radix(&s, 3).unwrap(), n, "n={n} s={s}");
+        }
+        assert_eq!(int_to_ternary(0), "0");
+        assert_eq!(int_to_ternary(5), "12");
+        assert_eq!(int_to_ternary(-5), "-12");
+    }
+
+    #[test]
+    fn ternary_handles_i64_extremes() {
+        assert_eq!(
+            i64::from_str_radix(&int_to_ternary(i64::MAX), 3).unwrap(),
+            i64::MAX
+        );
+        assert_eq!(
+            i64::from_str_radix(&int_to_ternary(i64::MIN), 3).unwrap(),
+            i64::MIN
+        );
+    }
+
+    #[test]
+    fn balanced_ternary_positive_values_decode() {
+        for n in 0i64..=2000 {
+            let s = int_to_balanced_ternary(n);
+            assert!(
+                s.chars().all(|c| matches!(c, '+' | '0' | '-')),
+                "n={n} s={s}"
+            );
+            assert!(
+                n == 0 || s.starts_with('+'),
+                "leading digit must be + for n={n}, got {s}"
+            );
+            assert_eq!(decode_balanced(&s), n as i128, "n={n} s={s}");
+        }
+        assert_eq!(int_to_balanced_ternary(2), "+-");
+        assert_eq!(int_to_balanced_ternary(5), "+--");
+    }
+
+    #[test]
+    fn balanced_ternary_negative_is_sign_plus_magnitude() {
+        for n in 1i64..=2000 {
+            assert_eq!(
+                int_to_balanced_ternary(-n),
+                format!("-{}", int_to_balanced_ternary(n))
+            );
+            assert_eq!(decode_balanced(&int_to_balanced_ternary(-n)), -(n as i128));
+        }
+    }
+
+    #[test]
+    fn balanced_ternary_handles_i64_extremes() {
+        assert_eq!(
+            decode_balanced(&int_to_balanced_ternary(i64::MAX)),
+            i64::MAX as i128
+        );
+        assert_eq!(
+            decode_balanced(&int_to_balanced_ternary(i64::MIN)),
+            i64::MIN as i128
+        );
+    }
+
+    fn temp_file(tag: &str, bytes: &[u8]) -> File {
+        let path = std::env::temp_dir().join(format!("tt-hdr-{}-{}.bin", std::process::id(), tag));
+        std::fs::File::create(&path)
+            .unwrap()
+            .write_all(bytes)
+            .unwrap();
+        File::open(&path).unwrap()
+    }
+
+    #[test]
+    fn parse_header_reads_fields() {
+        let mut b = Vec::new();
+        b.extend_from_slice(b"GGUF");
+        b.extend_from_slice(&3u32.to_le_bytes());
+        b.extend_from_slice(&7u64.to_le_bytes());
+        b.extend_from_slice(&11u64.to_le_bytes());
+        let h = parse_header(&mut temp_file("ok", &b));
+        assert_eq!((h.version, h.n_tensors, h.n_metadata_kv), (3, 7, 11));
+    }
+
+    #[test]
+    #[should_panic(expected = "Not a GGUF file")]
+    fn parse_header_rejects_bad_magic() {
+        let mut b = b"GGML".to_vec();
+        b.extend_from_slice(&[0u8; 20]);
+        parse_header(&mut temp_file("badmagic", &b));
     }
 }
