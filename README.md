@@ -98,7 +98,8 @@ MIT — because even in the ternary age, some things must remain balanced.
 ## Migration integration
 
 - Phase 2 checklist: `docs/phase2-inspection-checklist.md`
-- Runtime contract marker: `contracts/runtime-contract.json`
+- Runtime contract marker: `contracts/runtime-contract.json`. CI checks the declared version against both the pinned VM commit and current VM main.
+- To check a local VM checkout, run `python3 scripts/check_runtime_contract.py contracts/runtime-contract.json ../t81-vm/docs/contracts/vm-compatibility.json`.
 
 ---
 
