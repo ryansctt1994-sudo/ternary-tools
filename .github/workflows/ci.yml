@@ -37,7 +37,23 @@ jobs:
         with:
           path: ternary-tools
 
-      - name: Checkout t81-vm
+      - name: Read VM commit pin
+        id: vm-pin
+        run: |
+          pin="$(jq -er '.vm_main_pin | select(type == "string" and test("^[0-9a-f]{40}$"))' ternary-tools/contracts/runtime-contract.json)" || {
+            echo "vm_main_pin must be a full lowercase Git commit SHA" >&2
+            exit 1
+          }
+          echo "sha=$pin" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout pinned t81-vm
+        uses: actions/checkout@v4
+        with:
+          repository: t81dev/t81-vm
+          path: t81-vm-pinned
+          ref: ${{ steps.vm-pin.outputs.sha }}
+
+      - name: Checkout t81-vm main
         uses: actions/checkout@v4
         with:
           repository: t81dev/t81-vm
@@ -46,17 +62,7 @@ jobs:
 
       - name: Validate runtime contract marker
         run: |
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-
-          repo = Path("ternary-tools/contracts/runtime-contract.json")
-          vm = Path("t81-vm/docs/contracts/vm-compatibility.json")
-          repo_contract = json.loads(repo.read_text(encoding="utf-8"))
-          vm_contract = json.loads(vm.read_text(encoding="utf-8"))
-
-          if repo_contract.get("contract_version") != vm_contract.get("contract_version"):
-              raise SystemExit("contract_version mismatch between ternary-tools and t81-vm")
-
-          print("runtime contract marker: ok")
-          PY
+          python3 ternary-tools/scripts/check_runtime_contract.py \
+            ternary-tools/contracts/runtime-contract.json \
+            t81-vm-pinned/docs/contracts/vm-compatibility.json \
+            t81-vm/docs/contracts/vm-compatibility.json
