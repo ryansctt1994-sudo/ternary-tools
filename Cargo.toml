@@ -14,3 +14,7 @@ authors = ["Ternary Singularity <dev@ternary-singularity.org>"] # whatever you p
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
+
+[[bin]]
+name = "ternary-tools"
+path = "ternary-tools.rs"
